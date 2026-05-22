@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: linear-gradient(135deg, #0a0a1a, #1a1a3e);
+    display: flex; align-items: center; justify-content: center;
+    min-height: 100vh; font-family: Arial, sans-serif;
+  }
+  .card {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    padding: 40px 32px;
+    text-align: center;
+    width: 100%;
+    max-width: 380px;
+  }
+  .logo { font-size: 24px; font-weight: 700; color: #00d4ff; letter-spacing: 2px; margin-bottom: 6px; }
+  .title { font-size: 18px; font-weight: 600; color: white; margin-bottom: 4px; }
+  .subtitle { font-size: 12px; color: #888; margin-bottom: 28px; }
+  #gBtn {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    background: white; color: #1a1a2e; border: none; border-radius: 8px;
+    padding: 11px 22px; font-size: 14px; font-weight: 600;
+    cursor: pointer; width: 100%; margin-bottom: 10px;
+  }
+  #gBtn:hover { background: #f0f0f0; }
+  #gBtn:disabled { opacity: 0.6; cursor: not-allowed; }
+  #err { color: #ff6666; font-size: 11px; margin-top: 6px; min-height: 16px; }
+  .note { color: #555; font-size: 10px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="logo">&#x2B22; ROBOT.COM</div>
+  <div class="title">DocAgent O&amp;M</div>
+  <div class="subtitle">Technical Documentation Generator</div>
+  <button id="gBtn">
+    <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="18" alt="G"/>
+    Sign in with Google
+  </button>
+  <div id="err"></div>
+  <div class="note">&#x1F512; Restricted to @robot.com</div>
+</div>
+
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
+import { getAuth, signInWithPopup, GoogleAuthProvider } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';
+
+const p = new URLSearchParams(window.location.search);
+const cfg = {
+  apiKey:            p.get('apiKey')            || '',
+  authDomain:        p.get('authDomain')        || '',
+  projectId:         p.get('projectId')         || '',
+  storageBucket:     p.get('storageBucket')     || '',
+  messagingSenderId: p.get('messagingSenderId') || '',
+  appId:             p.get('appId')             || '',
+};
+const hd = p.get('hd') || 'robot.com';
+
+const app  = initializeApp(cfg);
+const auth = getAuth(app);
+const provider = new GoogleAuthProvider();
+provider.setCustomParameters({ hd });
+
+document.getElementById('gBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('gBtn');
+  const err = document.getElementById('err');
+  err.innerText = '';
+  btn.disabled = true;
+  btn.innerText = 'Signing in...';
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const email  = result.user.email;
+    if (!email.endsWith('@' + hd)) {
+      err.innerText = 'Only @' + hd + ' accounts are allowed.';
+      btn.disabled = false;
+      btn.innerHTML = '<img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="18" alt="G"/> Sign in with Google';
+      return;
+    }
+    const url = new URL(window.top.location.href);
+    url.searchParams.set('auth_email', email);
+    window.top.location.href = url.toString();
+  } catch (e) {
+    err.innerText = e.message;
+    btn.disabled = false;
+    btn.innerHTML = '<img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="18" alt="G"/> Sign in with Google';
+  }
+});
+</script>
+</body>
+</html>

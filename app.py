@@ -57,59 +57,66 @@ def check_auth():
         return True
     if st.session_state.authenticated:
         return True
-    params = st.query_params
-    if "auth_email" in params:
-        email = params["auth_email"]
-        if email.endswith("@robot.com"):
-            st.session_state.authenticated = True
-            st.session_state.user_email = email
-            st.query_params.clear()
-            st.rerun()
 
-    st.markdown('<style>.stApp{background:linear-gradient(135deg,#0a0a1a,#1a1a3e)!important}</style>', unsafe_allow_html=True)
+    st.markdown(
+        "<style>.stApp{background:linear-gradient(135deg,#0a0a1a,#1a1a3e)!important}</style>",
+        unsafe_allow_html=True,
+    )
     _, col, _ = st.columns([1, 1.1, 1])
     with col:
         st.markdown("<div style='height:60px'></div>", unsafe_allow_html=True)
-        cfg = {
-            "apiKey": os.environ.get("FIREBASE_API_KEY", ""),
-            "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN", ""),
-            "projectId": os.environ.get("FIREBASE_PROJECT_ID", ""),
-            "storageBucket": os.environ.get("FIREBASE_STORAGE_BUCKET", ""),
-            "messagingSenderId": os.environ.get("FIREBASE_MESSAGING_SENDER_ID", ""),
-            "appId": os.environ.get("FIREBASE_APP_ID", ""),
-        }
-        html = (
-            "<div style='text-align:center;padding:40px 32px;background:rgba(255,255,255,0.04);"
-            "border:1px solid rgba(255,255,255,0.1);border-radius:16px;'>"
-            "<div style='font-size:26px;font-weight:700;color:#00d4ff;letter-spacing:2px;margin-bottom:6px;'>&#x2B22; ROBOT.COM</div>"
-            "<div style='font-size:18px;font-weight:600;color:white;margin-bottom:4px;'>DocAgent O&amp;M</div>"
-            "<div style='font-size:12px;color:#888;margin-bottom:28px;'>Technical Documentation Generator</div>"
-            "<button id='gBtn' style='display:flex;align-items:center;justify-content:center;gap:10px;"
-            "background:white;color:#1a1a2e;border:none;border-radius:8px;padding:11px 22px;"
-            "font-size:14px;font-weight:600;cursor:pointer;width:100%;margin-bottom:10px;'>"
-            "<img src='https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg' width='18'/>"
-            "Sign in with Google</button>"
-            "<div id='err' style='color:#ff6666;font-size:11px;margin-top:6px;'></div>"
-            "<div style='color:#555;font-size:10px;margin-top:10px;'>&#x1F512; Restricted to @robot.com</div>"
-            "</div>"
-            "<script type='module'>"
-            "import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';"
-            "import {getAuth,signInWithPopup,GoogleAuthProvider} from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js';"
-            f"const app=initializeApp({json.dumps(cfg)});"
-            "const auth=getAuth(app);const prov=new GoogleAuthProvider();"
-            "prov.setCustomParameters({hd:'robot.com'});"
-            "document.getElementById('gBtn').onclick=()=>{"
-            "signInWithPopup(auth,prov).then(r=>{"
-            "const email=r.user.email;"
-            "if(!email.endsWith('@robot.com')){document.getElementById('err').innerText='@robot.com only';return;}"
-            "const url=new URL(window.location);"
-            "url.searchParams.set('auth_email',email);"
-            "window.parent.location.href=url.toString();"
-            "}).catch(e=>{document.getElementById('err').innerText=e.message;});"
-            "};"
-            "</script>"
+        st.markdown(
+            "<div style='text-align:center;margin-bottom:24px;'>"
+            "<div style='font-size:26px;font-weight:700;color:#00d4ff;letter-spacing:2px;margin-bottom:6px;'>⬡ ROBOT.COM</div>"
+            "<div style='font-size:18px;font-weight:600;color:white;margin-bottom:4px;'>DocAgent O&M</div>"
+            "<div style='font-size:12px;color:#888;'>Technical Documentation Generator</div>"
+            "</div>",
+            unsafe_allow_html=True,
         )
-        st.components.v1.html(html, height=300)
+
+        email = st.text_input("Email", placeholder="yourname@robot.com", key="login_email")
+        password = st.text_input("Password", type="password", placeholder="••••••••", key="login_password")
+
+        if st.button("Sign In", use_container_width=True, type="primary"):
+            if not email or not password:
+                st.error("Please enter your email and password.")
+                return False
+            if not email.strip().lower().endswith("@robot.com"):
+                st.error("Access restricted to @robot.com accounts only.")
+                return False
+            try:
+                import pyrebase
+                firebase_cfg = {
+                    "apiKey": os.environ.get("FIREBASE_API_KEY", ""),
+                    "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN", ""),
+                    "projectId": os.environ.get("FIREBASE_PROJECT_ID", ""),
+                    "storageBucket": os.environ.get("FIREBASE_STORAGE_BUCKET", ""),
+                    "messagingSenderId": os.environ.get("FIREBASE_MESSAGING_SENDER_ID", ""),
+                    "appId": os.environ.get("FIREBASE_APP_ID", ""),
+                    "databaseURL": "",
+                }
+                firebase = pyrebase.initialize_app(firebase_cfg)
+                user = firebase.auth().sign_in_with_email_and_password(email.strip(), password)
+                st.session_state.authenticated = True
+                st.session_state.user_email = user.get("email", email.strip())
+                st.rerun()
+                return True
+            except Exception as e:
+                err = str(e)
+                if "INVALID_PASSWORD" in err or "INVALID_LOGIN_CREDENTIALS" in err:
+                    st.error("Invalid email or password.")
+                elif "EMAIL_NOT_FOUND" in err:
+                    st.error("No account found with this email.")
+                elif "TOO_MANY_ATTEMPTS" in err:
+                    st.error("Too many failed attempts. Try again later.")
+                else:
+                    st.error("Authentication error. Please try again.")
+                return False
+
+        st.markdown(
+            "<div style='text-align:center;color:#555;font-size:11px;margin-top:8px;'>🔒 Restricted to @robot.com accounts</div>",
+            unsafe_allow_html=True,
+        )
     return False
 
 
