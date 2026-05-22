@@ -123,13 +123,13 @@ MANUAL_SECTIONS = [
 ]
 
 FILE_TYPE_KEYWORDS = {
-    "datasheet":          ["datasheet","specs","specifications","product_specs","ficha"],
+    "datasheet":          ["datasheet","specs","specifications","product_specs","ficha","data_sheets","data_sheet"],
     "bom":                ["bom","bill_of_materials","parts_list","master_bom"],
-    "assembly":           ["assembly","assembly_sequence","ensamble"],
-    "electronic_diagram": ["electronic_diagram","schematic","wiring","diagram"],
+    "assembly":           ["assembly","assembly_sequence","ensamble","assembly-sequence"],
+    "electronic_diagram": ["electronic_diagram","schematic","wiring","diagram","altium","electronics"],
     "safety":             ["safety","seguridad","sds"],
     "calibration":        ["calibration","calibracion","test","flash"],
-    "manual":             ["manual","instructions","guide"],
+    "manual":             ["manual","instructions","guide","funcionamiento"],
     "off_shelf":          ["off_shelf","offshelf","vendor_manual"],
 }
 
@@ -143,3 +143,100 @@ FILE_TYPE_TO_SECTIONS = {
     "manual":             ["section_4","section_5"],
     "off_shelf":          ["section_7","section_4"],
 }
+
+# --- Robot types for the project metadata ---
+ROBOT_TYPES = ["Delivery", "Humanoid", "Quadruped", "Inspection", "Other"]
+
+
+# --- Document registry categories ---
+# Each project collects documents in these categories. Some require a filename
+# convention; if the uploaded file name doesn't match, the UI raises an alert.
+# `naming_pattern` uses {project} as a placeholder for the product name.
+# `ai_sections` links the document to the manual sections the AI fills from it.
+DOCUMENT_CATEGORIES = [
+    {
+        "id": "datasheet",
+        "title": "Datasheet",
+        "hint": "Link a la ficha técnica y/o anexar el datasheet",
+        "naming_pattern": "Data sheets - {project}",
+        "naming_required": True,
+        "file_type": "datasheet",
+        "ai_sections": ["section_1", "section_2", "section_3"],
+        "multiple": False,
+    },
+    {
+        "id": "assembly",
+        "title": "Assembly manuals",
+        "hint": "Link a los manuales (deben incluir diagramas electrónicos y protocolos de flasheo, calibración y testeo)",
+        "naming_pattern": "{project} (Assembly-Sequence)",
+        "naming_required": True,
+        "file_type": "assembly",
+        "ai_sections": ["section_4", "section_5", "section_7", "section_8"],
+        "multiple": False,
+    },
+    {
+        "id": "master_bom",
+        "title": "Master BOM",
+        "hint": "Link al Master BOM",
+        "naming_pattern": "Master BOM {project}",
+        "naming_required": True,
+        "file_type": "bom",
+        "ai_sections": ["section_7"],
+        "multiple": False,
+    },
+    {
+        "id": "funcionamiento",
+        "title": "Funcionamiento General",
+        "hint": "Descripción y/o link",
+        "naming_pattern": None,
+        "naming_required": False,
+        "file_type": "manual",
+        "ai_sections": ["section_4", "section_5"],
+        "multiple": False,
+    },
+    {
+        "id": "electronics",
+        "title": "Electronics custom",
+        "hint": "Documentación Altium, diagramas electrónicos",
+        "naming_pattern": None,
+        "naming_required": False,
+        "file_type": "electronic_diagram",
+        "ai_sections": ["section_8"],
+        "multiple": False,
+    },
+    {
+        "id": "additional",
+        "title": "Additional documentation",
+        "hint": "Links de documentación adicional",
+        "naming_pattern": None,
+        "naming_required": False,
+        "file_type": "off_shelf",
+        "ai_sections": [],
+        "multiple": True,
+    },
+]
+
+
+def _normalize(text: str) -> str:
+    return "".join(c for c in text.lower() if c.isalnum() or c.isspace()).strip()
+
+
+def validate_doc_name(category_id: str, filename: str, project_name: str) -> dict:
+    """Check if an uploaded filename matches the required naming convention.
+
+    Returns {"ok": bool, "expected": str|None, "alert": str|None}.
+    Categories without a naming rule always pass.
+    """
+    cat = next((c for c in DOCUMENT_CATEGORIES if c["id"] == category_id), None)
+    if not cat or not cat.get("naming_required") or not cat.get("naming_pattern"):
+        return {"ok": True, "expected": None, "alert": None}
+
+    expected = cat["naming_pattern"].format(project=project_name)
+    stem = filename.rsplit(".", 1)[0]
+    if _normalize(expected) in _normalize(stem) or _normalize(stem) in _normalize(expected):
+        return {"ok": True, "expected": expected, "alert": None}
+    return {
+        "ok": False,
+        "expected": expected,
+        "alert": f"El nombre del archivo debería seguir el formato: «{expected}»",
+    }

@@ -23,11 +23,22 @@ def get_client():
         _client = chromadb.PersistentClient(path=CHROMA_PATH)
     return _client
 
+def _collection_name(product_name: str) -> str:
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in product_name).lower()
+    return f"prod_{safe}"[:63]
+
 def get_collection(product_name: str):
     client = get_client()
-    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in product_name).lower()
-    safe = f"prod_{safe}"[:63]
-    return client.get_or_create_collection(name=safe, metadata={"hnsw:space": "cosine"})
+    return client.get_or_create_collection(name=_collection_name(product_name), metadata={"hnsw:space": "cosine"})
+
+def reset_collection(product_name: str):
+    """Delete a product's existing vectors so a re-run starts from a clean slate
+    (prevents stale chunks — e.g. garbled text — from lingering after re-OCR)."""
+    client = get_client()
+    try:
+        client.delete_collection(name=_collection_name(product_name))
+    except Exception:
+        pass
 
 def embed_chunks(product_name, filename, file_type, chunks, progress_callback=None):
     if not chunks:

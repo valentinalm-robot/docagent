@@ -1,10 +1,11 @@
-import os, json, logging
+import os, json, time, logging
 from agent.embedder import query_collection
 from templates.manual_template import MANUAL_SECTIONS
 
 logger = logging.getLogger(__name__)
 
 MODEL = "gemini-flash-lite-latest"
+_TRANSIENT = ("503", "unavailable", "overloaded", "429", "resource_exhausted", "internal", "500")
 
 
 def get_client():
@@ -15,9 +16,33 @@ def get_client():
     return genai.Client(api_key=key)
 
 
-def generate_section(client, product_name, section):
+def _generate_with_retry(client, prompt, max_retries=5):
+    """Call Gemini, retrying transient errors (503 overloaded / 429 rate limit)
+    with exponential backoff so a momentary server hiccup doesn't blank a section."""
     from google import genai
+    last_err = None
+    for attempt in range(max_retries):
+        try:
+            return client.models.generate_content(
+                model=MODEL,
+                contents=prompt,
+                config=genai.types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=0.1,
+                ),
+            )
+        except Exception as e:
+            last_err = e
+            msg = str(e).lower()
+            is_transient = any(tok in msg for tok in _TRANSIENT)
+            if is_transient and attempt < max_retries - 1:
+                time.sleep(min(2 ** attempt, 16))  # 1, 2, 4, 8, 16s
+                continue
+            raise
+    raise last_err
 
+
+def generate_section(client, product_name, section):
     all_fields = [f for sub in section.get("subsections", []) for f in sub.get("fields", [])]
 
     query = section["title"] + ": " + ", ".join(f["label"] for f in all_fields[:8])
@@ -53,14 +78,7 @@ Return ONLY a JSON object with this exact structure (no markdown, no extra text)
 Include ALL fields listed above."""
 
     try:
-        response = client.models.generate_content(
-            model=MODEL,
-            contents=prompt,
-            config=genai.types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=0.1,
-            ),
-        )
+        response = _generate_with_retry(client, prompt)
         text = response.text.strip()
         # Strip markdown fences if present despite JSON mode
         if text.startswith("```"):
@@ -87,7 +105,7 @@ Include ALL fields listed above."""
         }
 
 
-def generate_full_manual(product_name, progress_callback=None):
+def generate_full_manual(product_name, progress_callback=None, documents=None):
     client = get_client()
     results = {}
     total = len(MANUAL_SECTIONS)
@@ -95,9 +113,53 @@ def generate_full_manual(product_name, progress_callback=None):
         if progress_callback:
             progress_callback(i / total, f"Generating: {section['title']}...")
         results[section["id"]] = generate_section(client, product_name, section)
+    if documents:
+        attach_source_links(results, documents)
     if progress_callback:
         progress_callback(1.0, "Complete!")
     return results
+
+
+def _build_source_index(documents):
+    """From a project's documents dict, build a list of
+    (filename_lower, link, category_title) used to map AI 'source' back to links."""
+    from templates.manual_template import DOCUMENT_CATEGORIES
+
+    titles = {c["id"]: c["title"] for c in DOCUMENT_CATEGORIES}
+    index = []
+    for cat_id, doc in (documents or {}).items():
+        title = titles.get(cat_id, cat_id)
+        items = doc if isinstance(doc, list) else [doc]
+        for it in items:
+            fname = (it.get("file_name") or "").strip()
+            link = (it.get("link") or "").strip()
+            if fname or link:
+                index.append((fname.lower(), link, title))
+    return index
+
+
+def attach_source_links(manual_data, documents):
+    """For every filled field, attach the link of the document its 'source' came from.
+    Mutates manual_data in place, adding 'source_link' and 'source_category'."""
+    index = _build_source_index(documents)
+    if not index:
+        return manual_data
+    for section in MANUAL_SECTIONS:
+        sec = manual_data.get(section["id"], {})
+        for sub in section.get("subsections", []):
+            for field in sub["fields"]:
+                fd = sec.get(field["name"])
+                if not isinstance(fd, dict):
+                    continue
+                src = (fd.get("source") or "").strip().lower()
+                if not src:
+                    continue
+                for fname, link, title in index:
+                    if fname and (fname in src or src in fname):
+                        fd["source_link"] = link
+                        fd["source_category"] = title
+                        break
+    return manual_data
 
 
 def compute_stats(manual_data):

@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(where gh *)",
+      "Bash(echo \"gh_exit:$?\")",
+      "Bash(git *)"
+    ]
+  }
+}

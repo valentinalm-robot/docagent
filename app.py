@@ -1,19 +1,23 @@
-import os, time, json
+import os
+import base64
+import datetime
 import streamlit as st
 from dotenv import load_dotenv
+
 load_dotenv()
 
-for k in ["GEMINI_API_KEY","FIREBASE_API_KEY","FIREBASE_AUTH_DOMAIN",
-          "FIREBASE_PROJECT_ID","FIREBASE_STORAGE_BUCKET",
-          "FIREBASE_MESSAGING_SENDER_ID","FIREBASE_APP_ID","SKIP_AUTH"]:
+for k in ["GEMINI_API_KEY", "FIREBASE_API_KEY", "FIREBASE_AUTH_DOMAIN",
+          "FIREBASE_PROJECT_ID", "FIREBASE_STORAGE_BUCKET",
+          "FIREBASE_MESSAGING_SENDER_ID", "FIREBASE_APP_ID", "SKIP_AUTH"]:
     try:
-        if k in st.secrets: os.environ[k] = st.secrets[k]
+        if k in st.secrets:
+            os.environ[k] = st.secrets[k]
     except Exception:
         pass
 
-st.set_page_config(page_title="DocAgent O&M", page_icon="X", layout="wide")
+st.set_page_config(page_title="DocAgent O&M", page_icon="⬡", layout="wide")
 
-# --- CSS (written as separate variable to avoid Python decimal literal issues) ---
+# --- CSS ---
 _css_parts = [
     "@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap');",
     "html,body,[class*=css]{font-family:'Space Grotesk',sans-serif!important}",
@@ -28,147 +32,131 @@ _css_parts = [
     ".s-val{font-size:24px;font-weight:700;line-height:1}",
     ".s-lbl{font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:3px}",
     ".green{color:#00cc66}.yellow{color:#ffaa00}.red{color:#ff4444}.blue{color:#00d4ff}",
-    ".stepper{display:flex;align-items:center;margin-bottom:22px}",
-    ".step{display:flex;align-items:center;gap:7px;font-size:12px;color:#555;padding:5px 14px;border-radius:16px}",
-    ".step.active{color:#00d4ff;background:rgba(0,212,255,0.08);font-weight:600}",
-    ".step.done{color:#00cc66}",
-    ".step-dot{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;border:2px solid currentColor}",
     ".product-card{background:#12122a;border:1px solid #1e1e3a;border-radius:10px;padding:16px 20px;margin-bottom:10px;display:flex;align-items:center;gap:14px}",
     ".progress-bar{height:4px;background:#1e1e3a;border-radius:2px;margin-top:6px;overflow:hidden}",
     ".progress-fill{height:100%;border-radius:2px}",
-    ".gap-item{display:flex;align-items:flex-start;padding:10px 14px;background:#0d0d20;border:1px solid #2a1a1a;border-radius:8px;margin-bottom:8px;gap:12px}",
-    ".gap-item.warn{border-color:#2a2a0a}",
-    ".file-badge{display:inline-flex;align-items:center;gap:5px;background:#12122a;border:1px solid #2a2a5a;border-radius:6px;padding:3px 9px;font-size:11px;color:#8888cc;margin:3px}",
+    ".doc-row{background:#12122a;border:1px solid #1e1e3a;border-radius:10px;padding:14px 18px;margin-bottom:10px}",
+    ".doc-title{font-size:14px;font-weight:700;color:#e0e0f0}",
+    ".doc-hint{font-size:11px;color:#777;margin-top:2px}",
+    ".pill{display:inline-block;padding:2px 9px;border-radius:9px;font-size:10px;font-weight:700;margin-left:6px}",
+    ".pill-ok{background:#0a2a1a;color:#00cc66}",
+    ".pill-no{background:#2a0a0a;color:#ff4444}",
+    ".pill-opt{background:#1a1a2e;color:#8888cc}",
+    ".hist-item{background:#0d0d20;border-left:3px solid #00d4ff;border-radius:6px;padding:10px 14px;margin-bottom:8px}",
     ".stButton button{background:linear-gradient(135deg,#003a5a,#005a8a)!important;color:white!important;border:none!important;border-radius:8px!important;font-weight:600!important}",
+    ".stDownloadButton button{background:linear-gradient(135deg,#0a5a2a,#00803a)!important;color:white!important;border:none!important;border-radius:8px!important;font-weight:600!important}",
 ]
 CSS = "<style>" + " ".join(_css_parts) + "</style>"
 
+
+def logo_svg(size=32):
+    return (
+        f"<svg width='{size}' height='{size}' viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'>"
+        "<polygon points='50,4 91,27 91,73 50,96 9,73 9,27' fill='none' stroke='#00d4ff' stroke-width='6'/>"
+        "<circle cx='36' cy='44' r='7' fill='#00d4ff'/>"
+        "<circle cx='64' cy='44' r='7' fill='#00d4ff'/>"
+        "<rect x='34' y='64' width='32' height='6' rx='3' fill='#00d4ff'/>"
+        "</svg>"
+    )
+
+
 # --- Session state ---
-for k, v in [("authenticated", False), ("user_email", ""), ("page", "portfolio"),
-             ("current_product", None), ("products", {}), ("step", 0)]:
+for k, v in [("page", "portfolio"), ("current_project_id", None),
+             ("editor_name", ""), ("editor_email", "")]:
     if k not in st.session_state:
         st.session_state[k] = v
 
 
-def check_auth():
-    if os.environ.get("SKIP_AUTH", "").lower() == "true":
-        st.session_state.authenticated = True
-        st.session_state.user_email = "dev@robot.com"
-        return True
-    if st.session_state.authenticated:
-        return True
-
+# ----------------- shared UI -----------------
+def topbar(subtitle=""):
+    extra = (
+        f"<div style='font-size:12px;color:#888'>{subtitle}</div>" if subtitle else
+        "<div style='font-size:12px;color:#888'>Generador de documentación técnica</div>"
+    )
     st.markdown(
-        "<style>.stApp{background:linear-gradient(135deg,#0a0a1a,#1a1a3e)!important}</style>",
+        "<div style='display:flex;align-items:center;justify-content:space-between;"
+        "padding:6px 0 18px;border-bottom:1px solid #1e1e3a;margin-bottom:22px;'>"
+        "<div style='display:flex;align-items:center;gap:12px;'>"
+        f"{logo_svg(38)}"
+        "<div><div style='font-size:21px;font-weight:700;color:#00d4ff;letter-spacing:1px'>DocAgent O&amp;M</div>"
+        "<div style='font-size:11px;color:#556'>Robot.com · Operations &amp; Maintenance</div></div></div>"
+        f"<div style='text-align:right'>{extra}</div>"
+        "</div>",
         unsafe_allow_html=True,
     )
-    _, col, _ = st.columns([1, 1.1, 1])
-    with col:
-        st.markdown("<div style='height:60px'></div>", unsafe_allow_html=True)
+
+
+def uploader_sidebar():
+    """Capture name + email of whoever edits documentation."""
+    with st.sidebar:
+        st.markdown(f"<div style='text-align:center;margin-bottom:6px'>{logo_svg(40)}</div>", unsafe_allow_html=True)
         st.markdown(
-            "<div style='text-align:center;margin-bottom:24px;'>"
-            "<div style='font-size:26px;font-weight:700;color:#00d4ff;letter-spacing:2px;margin-bottom:6px;'>⬡ ROBOT.COM</div>"
-            "<div style='font-size:18px;font-weight:600;color:white;margin-bottom:4px;'>DocAgent O&M</div>"
-            "<div style='font-size:12px;color:#888;'>Technical Documentation Generator</div>"
-            "</div>",
+            "<div style='text-align:center;font-weight:700;color:#00d4ff;letter-spacing:1px;margin-bottom:18px'>ROBOT.COM</div>",
             unsafe_allow_html=True,
         )
-
-        email = st.text_input("Email", placeholder="yourname@robot.com", key="login_email")
-        password = st.text_input("Password", type="password", placeholder="••••••••", key="login_password")
-
-        if st.button("Sign In", use_container_width=True, type="primary"):
-            if not email or not password:
-                st.error("Please enter your email and password.")
-                return False
-            if not email.strip().lower().endswith("@robot.com"):
-                st.error("Access restricted to @robot.com accounts only.")
-                return False
-            try:
-                import pyrebase
-                firebase_cfg = {
-                    "apiKey": os.environ.get("FIREBASE_API_KEY", ""),
-                    "authDomain": os.environ.get("FIREBASE_AUTH_DOMAIN", ""),
-                    "projectId": os.environ.get("FIREBASE_PROJECT_ID", ""),
-                    "storageBucket": os.environ.get("FIREBASE_STORAGE_BUCKET", ""),
-                    "messagingSenderId": os.environ.get("FIREBASE_MESSAGING_SENDER_ID", ""),
-                    "appId": os.environ.get("FIREBASE_APP_ID", ""),
-                    "databaseURL": "",
-                }
-                firebase = pyrebase.initialize_app(firebase_cfg)
-                user = firebase.auth().sign_in_with_email_and_password(email.strip(), password)
-                st.session_state.authenticated = True
-                st.session_state.user_email = user.get("email", email.strip())
-                st.rerun()
-                return True
-            except Exception as e:
-                err = str(e)
-                if "INVALID_PASSWORD" in err or "INVALID_LOGIN_CREDENTIALS" in err:
-                    st.error("Invalid email or password.")
-                elif "EMAIL_NOT_FOUND" in err:
-                    st.error("No account found with this email.")
-                elif "TOO_MANY_ATTEMPTS" in err:
-                    st.error("Too many failed attempts. Try again later.")
-                else:
-                    st.error("Authentication error. Please try again.")
-                return False
-
         st.markdown(
-            "<div style='text-align:center;color:#555;font-size:11px;margin-top:8px;'>🔒 Restricted to @robot.com accounts</div>",
+            "<div style='font-size:10px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px'>"
+            "Responsable de la documentación</div>",
             unsafe_allow_html=True,
         )
-    return False
+        st.session_state.editor_name = st.text_input(
+            "Nombre", value=st.session_state.editor_name, placeholder="Tu nombre", key="sb_name"
+        )
+        st.session_state.editor_email = st.text_input(
+            "Correo", value=st.session_state.editor_email, placeholder="tu@correo.com", key="sb_email"
+        )
+        st.caption("Requerido para guardar o modificar documentación.")
 
 
-def topbar():
-    prod = st.session_state.current_product or ""
-    proj = f"Proyecto: <strong style='color:#00d4ff'>{prod}</strong>" if prod else "Mis proyectos"
-    init = (st.session_state.user_email[0].upper() if st.session_state.user_email else "?")
-    st.markdown(
-        f"<div style='display:flex;align-items:center;justify-content:space-between;"
-        f"padding:10px 0 18px;border-bottom:1px solid #1e1e3a;margin-bottom:20px;'>"
-        f"<div style='display:flex;align-items:center;gap:10px;'>"
-        f"<span style='font-size:20px'>&#x2B22;</span>"
-        f"<div><div style='font-size:20px;font-weight:700;color:#00d4ff;letter-spacing:1px'>DocAgent O&amp;M</div>"
-        f"<div style='font-size:11px;color:#556'>Generador de documentaci&#xF3;n t&#xE9;cnica</div></div></div>"
-        f"<div style='display:flex;align-items:center;gap:14px;'>"
-        f"<div style='font-size:12px;color:#888'>{proj}</div>"
-        f"<div style='width:32px;height:32px;border-radius:50%;background:#00d4ff;display:flex;align-items:center;"
-        f"justify-content:center;font-size:12px;font-weight:700;color:#0a0a1a'>{init}</div>"
-        f"</div></div>",
-        unsafe_allow_html=True
-    )
+def editor_ok() -> bool:
+    return bool(st.session_state.editor_name.strip() and "@" in st.session_state.editor_email)
 
 
-def stepper(cur):
-    steps = [("1","Cargar fuentes"),("2","Revisar borrador"),("3","Completar vac&#xED;os"),("4","Exportar")]
-    html = '<div class="stepper">'
-    for i, (n, l) in enumerate(steps):
-        cls = "done" if i < cur else ("active" if i == cur else "")
-        ic = "&#x2713;" if i < cur else n
-        html += f'<div class="step {cls}"><div class="step-dot">{ic}</div>{l}</div>'
-        if i < len(steps)-1:
-            html += '<span style="color:#333;padding:0 4px">&#x203A;</span>'
-    html += '</div>'
-    st.markdown(html, unsafe_allow_html=True)
+def doc_has_content(doc) -> bool:
+    if isinstance(doc, list):
+        return len(doc) > 0
+    return bool(doc.get("link") or doc.get("file_name") or doc.get("description"))
 
 
+def project_completeness(project) -> dict:
+    from templates.manual_template import DOCUMENT_CATEGORIES
+    total = len(DOCUMENT_CATEGORIES)
+    present = sum(1 for c in DOCUMENT_CATEGORIES if doc_has_content(project["documents"].get(c["id"], {})))
+    required = [c for c in DOCUMENT_CATEGORIES if c.get("naming_required")]
+    missing_required = [c for c in required if not doc_has_content(project["documents"].get(c["id"], {}))]
+    return {
+        "pct": round(present / total * 100) if total else 0,
+        "present": present,
+        "total": total,
+        "missing_required": missing_required,
+    }
+
+
+# ----------------- pages -----------------
 def page_portfolio():
-    from templates.manual_template import MANUAL_SECTIONS
+    from agent import storage
     st.markdown(CSS, unsafe_allow_html=True)
-    topbar()
-    prods = st.session_state.products
-    active = len(prods)
-    ready = sum(1 for p in prods.values() if p.get("stats", {}).get("completeness_pct", 0) >= 80)
-    crit = sum(p.get("stats", {}).get("missing_count", 0) for p in prods.values())
+    topbar("Mis proyectos")
+    projects = storage.load_projects()
+
+    active = len(projects)
+    ready = 0
+    crit = 0
+    for p in projects.values():
+        comp = project_completeness(p)
+        if comp["pct"] >= 80:
+            ready += 1
+        crit += len(comp["missing_required"])
+
     st.markdown(
         f"<div class='stat-row'>"
-        f"<div class='stat-card'><div class='s-val blue'>{active}</div><div class='s-lbl'>Proyectos activos</div></div>"
-        f"<div class='stat-card'><div class='s-val green'>{ready}</div><div class='s-lbl'>Listos para revisi&#xF3;n</div></div>"
-        f"<div class='stat-card'><div class='s-val red'>{crit}</div><div class='s-lbl'>Vac&#xED;os cr&#xED;ticos</div></div>"
+        f"<div class='stat-card'><div class='s-val blue'>{active}</div><div class='s-lbl'>Proyectos</div></div>"
+        f"<div class='stat-card'><div class='s-val green'>{ready}</div><div class='s-lbl'>Listos</div></div>"
+        f"<div class='stat-card'><div class='s-val red'>{crit}</div><div class='s-lbl'>Docs críticos faltantes</div></div>"
         f"</div>",
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
+
     ca, cb = st.columns([6, 1])
     with ca:
         st.markdown("### Productos")
@@ -176,319 +164,472 @@ def page_portfolio():
         if st.button("+ Nuevo"):
             st.session_state.page = "new_project"
             st.rerun()
-    if not prods:
+
+    if not projects:
         st.markdown(
             "<div style='text-align:center;padding:60px;color:#444'>"
-            "<div style='font-size:40px'>&#x1F4C2;</div>"
-            "<div style='font-size:14px;color:#666;margin-top:10px'>No hay proyectos todav&#xED;a</div>"
+            "<div style='font-size:40px'>📂</div>"
+            "<div style='font-size:14px;color:#666;margin-top:10px'>No hay proyectos todavía</div>"
             "</div>",
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
         return
-    n_sec = len(MANUAL_SECTIONS)
-    for pname, pdata in prods.items():
-        stats = pdata.get("stats", {})
-        pct = stats.get("completeness_pct", 0)
-        missing = stats.get("missing_count", 0)
-        verify = stats.get("verify_count", 0)
-        files = pdata.get("files", [])
+
+    for pid, p in sorted(projects.items(), key=lambda kv: kv[1].get("updated_at", ""), reverse=True):
+        comp = project_completeness(p)
+        pct = comp["pct"]
+        meta = p["metadata"]
         color = "#00cc66" if pct >= 80 else ("#ffaa00" if pct >= 50 else "#ff4444")
-        tag_style = "background:#0a2a1a;color:#00cc66" if pct >= 80 else ("background:#2a0a0a;color:#ff4444" if missing > 10 else "background:#0a1a2a;color:#00aaff")
-        tag_txt = "Listo" if pct >= 80 else ("Info insuficiente" if missing > 10 else "En progreso")
+        tag_style = "background:#0a2a1a;color:#00cc66" if pct >= 80 else "background:#2a1a0a;color:#ffaa00"
+        tag_txt = "Listo" if pct >= 80 else "En progreso"
         st.markdown(
             f"<div class='product-card'>"
-            f"<div style='font-size:26px;width:44px;text-align:center'>&#x1F916;</div>"
+            f"<div style='font-size:26px;width:44px;text-align:center'>🤖</div>"
             f"<div style='flex:1'>"
-            f"<div><span style='font-size:14px;font-weight:700;color:#e0e0f0'>{pname}</span>"
-            f"<span style='display:inline-block;padding:2px 8px;border-radius:9px;font-size:10px;font-weight:700;margin-left:6px;{tag_style}'>{tag_txt}</span></div>"
-            f"<div style='font-size:11px;color:#555;margin-top:2px'>{len(files)} fuentes &middot; {n_sec} secciones</div>"
-            f"<div style='display:flex;gap:14px;margin-top:5px;font-size:11px;color:#666'>"
-            f"<span>&#x274C; {missing} vac&#xED;os</span><span>&#x26A0; {verify} por verificar</span></div>"
+            f"<div><span style='font-size:14px;font-weight:700;color:#e0e0f0'>{meta['product_name']}</span>"
+            f"<span class='pill' style='{tag_style}'>{tag_txt}</span></div>"
+            f"<div style='font-size:11px;color:#555;margin-top:2px'>{meta.get('model_version') or '—'} · {meta.get('robot_type','')} · {meta.get('doc_version','')}</div>"
+            f"<div style='font-size:11px;color:#666;margin-top:4px'>{comp['present']}/{comp['total']} categorías · {len(comp['missing_required'])} críticas faltantes</div>"
             f"<div class='progress-bar'><div class='progress-fill' style='width:{pct}%;background:{color}'></div></div>"
             f"</div>"
             f"<div style='font-size:15px;font-weight:700;color:{color}'>{pct}%</div>"
             f"</div>",
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
-        _, btn_col = st.columns([5, 1])
-        with btn_col:
-            if st.button("Abrir" if pct < 80 else "Revisar", key=f"o_{pname}"):
-                st.session_state.current_product = pname
+        c1, c2, _ = st.columns([1, 1, 5])
+        with c1:
+            if st.button("Abrir", key=f"open_{pid}"):
+                st.session_state.current_project_id = pid
                 st.session_state.page = "project"
-                st.session_state.step = pdata.get("step", 0)
+                st.rerun()
+        with c2:
+            if st.button("Eliminar", key=f"del_{pid}"):
+                storage.delete_project(pid)
                 st.rerun()
 
 
 def page_new_project():
+    from agent import storage
+    from templates.manual_template import ROBOT_TYPES
     st.markdown(CSS, unsafe_allow_html=True)
-    topbar()
+    topbar("Nuevo proyecto")
     st.markdown("### + Nuevo proyecto")
-    with st.form("npf"):
-        name = st.text_input("Nombre del producto", placeholder="e.g. R-Top Mobile, KiwiBot K5")
-        rtype = st.selectbox("Tipo de robot", ["Delivery", "Humanoid", "Quadruped", "Inspection", "Other"])
-        ok = st.form_submit_button("Crear ->")
-    if ok and name.strip():
-        pname = name.strip()
-        if pname not in st.session_state.products:
-            st.session_state.products[pname] = {"files": [], "manual_data": {}, "stats": {}, "step": 0, "robot_type": rtype}
-        st.session_state.current_product = pname
+
+    if not editor_ok():
+        st.warning("Antes de crear un proyecto, ingresa tu nombre y correo en la barra lateral.")
+
+    with st.form("new_proj"):
+        name = st.text_input("Product Name", placeholder="e.g. KiwiBot K5")
+        c1, c2 = st.columns(2)
+        with c1:
+            model = st.text_input("Model / Version", placeholder="e.g. K5.2, rev. 2026-03")
+            rtype = st.selectbox("Robot Type", ROBOT_TYPES)
+        with c2:
+            dversion = st.text_input("Document Version", value="v0.1")
+            issue = st.date_input("Issue Date", value=datetime.date.today())
+        submitted = st.form_submit_button("Crear proyecto →")
+
+    if submitted:
+        if not name.strip():
+            st.error("El nombre del producto es obligatorio.")
+            return
+        if not editor_ok():
+            st.error("Ingresa tu nombre y correo en la barra lateral para crear el proyecto.")
+            return
+        proj = storage.new_project(name, rtype)
+        if storage.get_project(proj["id"]):
+            st.error("Ya existe un proyecto con ese nombre.")
+            return
+        proj["metadata"]["model_version"] = model.strip()
+        proj["metadata"]["doc_version"] = dversion.strip() or "v0.1"
+        proj["metadata"]["issue_date"] = issue.isoformat()
+        storage.add_history(proj, st.session_state.editor_name, st.session_state.editor_email, "Creó el proyecto")
+        storage.save_project(proj)
+        st.session_state.current_project_id = proj["id"]
         st.session_state.page = "project"
-        st.session_state.step = 0
         st.rerun()
-    if st.button("<- Volver"):
+
+    if st.button("← Volver"):
         st.session_state.page = "portfolio"
         st.rerun()
 
 
-def page_project():
-    from templates.manual_template import MANUAL_SECTIONS, FILE_TYPE_TO_SECTIONS
-    from agent.ingestor import detect_file_type, extract_text, chunk_text
-    from agent.embedder import embed_chunks
-    from agent.generator import generate_full_manual, compute_stats
-    from pdf_export.exporter import render_pdf
+def tab_info(project):
+    from agent import storage
+    from templates.manual_template import ROBOT_TYPES
+    meta = project["metadata"]
+    st.markdown("#### Información del proyecto")
+    c1, c2 = st.columns(2)
+    with c1:
+        pname = st.text_input("Product Name", value=meta.get("product_name", ""), key="m_name")
+        model = st.text_input("Model / Version", value=meta.get("model_version", ""), key="m_model")
+        rtype = st.selectbox("Robot Type", ROBOT_TYPES,
+                             index=ROBOT_TYPES.index(meta["robot_type"]) if meta.get("robot_type") in ROBOT_TYPES else 0,
+                             key="m_rtype")
+    with c2:
+        dversion = st.text_input("Document Version", value=meta.get("doc_version", "v0.1"), key="m_ver")
+        try:
+            issue_val = datetime.date.fromisoformat(meta.get("issue_date", datetime.date.today().isoformat()))
+        except ValueError:
+            issue_val = datetime.date.today()
+        issue = st.date_input("Issue Date", value=issue_val, key="m_issue")
 
-    st.markdown(CSS, unsafe_allow_html=True)
-    product = st.session_state.current_product
-    pdata = st.session_state.products.get(product, {})
-    step = st.session_state.step
-    topbar()
-    stepper(step)
+    st.markdown("##### Imagen del producto")
+    if project.get("product_image"):
+        img = storage.read_uploaded_file(project["product_image"])
+        if img:
+            st.image(img, width=240)
+    img_up = st.file_uploader("Subir imagen", type=["jpg", "jpeg", "png", "webp"], key="img_up")
 
-    with st.sidebar:
-        st.markdown("<div style='font-size:10px;color:#555;text-transform:uppercase;letter-spacing:1px;margin-bottom:10px'>Secciones</div>", unsafe_allow_html=True)
-        manual_data = pdata.get("manual_data", {})
-        for sec in MANUAL_SECTIONS:
-            all_f = [f for sub in sec.get("subsections", []) for f in sub["fields"]]
-            sec_d = manual_data.get(sec["id"], {})
-            if all_f and manual_data:
-                filled = sum(1 for f in all_f if sec_d.get(f["name"], {}).get("value"))
-                pct = int(filled / len(all_f) * 100)
-                color = "#00cc66" if pct >= 80 else ("#ffaa00" if pct >= 40 else "#ff4444")
-                pct_str = f"{pct}%"
-            else:
-                color = "#555"; pct_str = ""
-            st.markdown(
-                f"<div style='display:flex;justify-content:space-between;padding:7px 10px;"
-                f"border-radius:7px;font-size:11px;margin-bottom:4px'>"
-                f"<span style='flex:1;color:#c0c0e0'>{sec['icon']} {sec['title']}</span>"
-                f"<span style='color:{color};font-weight:700'>{pct_str}</span></div>",
-                unsafe_allow_html=True
-            )
-        st.markdown("<hr style='border-color:#1e1e3a;margin:12px 0'>", unsafe_allow_html=True)
-        for f in pdata.get("files", []):
-            st.markdown(f"<div class='file-badge'>&#x1F4C4; {f['name']}</div>", unsafe_allow_html=True)
-        if st.button("<- Portafolio"):
-            st.session_state.page = "portfolio"
-            st.rerun()
+    st.markdown("##### Descripción del producto o servicio")
+    desc = st.text_area("Descripción", value=project.get("description", ""), height=120,
+                        label_visibility="collapsed", key="m_desc")
 
-    # ---- Step 0: Upload ----
-    if step == 0:
-        st.markdown(f"## &#x1F4C2; Cargar fuentes - {product}")
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown(
-                "<div class='card'><div class='card-title'>Formato de nombre</div>"
-                "<code style='color:#00d4ff'>[PRODUCTO]_[TIPO]_[version].[ext]</code></div>",
-                unsafe_allow_html=True
-            )
-        with c2:
-            st.markdown(
-                "<div class='card'><div class='card-title'>Tipos reconocidos</div>"
-                "<div style='font-size:11px;line-height:2;color:#888'>"
-                "datasheet &middot; bom &middot; assembly &middot; electronic_diagram "
-                "&middot; safety &middot; calibration &middot; manual &middot; off_shelf"
-                "</div></div>",
-                unsafe_allow_html=True
-            )
-        uploaded = st.file_uploader(
-            "Sube los archivos del producto",
-            type=["pdf", "xlsx", "xls", "jpg", "jpeg", "png", "txt", "csv"],
-            accept_multiple_files=True
+    if st.button("💾 Guardar información", key="save_info"):
+        if not editor_ok():
+            st.error("Ingresa tu nombre y correo en la barra lateral para guardar.")
+            return
+        meta["product_name"] = pname.strip()
+        meta["model_version"] = model.strip()
+        meta["robot_type"] = rtype
+        meta["doc_version"] = dversion.strip()
+        meta["issue_date"] = issue.isoformat()
+        project["description"] = desc.strip()
+        if img_up is not None:
+            path = storage.save_uploaded_file(project["id"], "product_image", img_up.name, img_up.read())
+            project["product_image"] = path
+        storage.add_history(project, st.session_state.editor_name, st.session_state.editor_email,
+                            "Actualizó la información del proyecto")
+        storage.save_project(project)
+        st.success("Información guardada.")
+        st.rerun()
+
+
+def tab_documents(project):
+    from agent import storage
+    from templates.manual_template import DOCUMENT_CATEGORIES, validate_doc_name
+    pname = project["metadata"]["product_name"]
+    st.markdown("#### Documentos del proyecto")
+    st.caption("Cada documento puede ser un link y/o un archivo. Algunos requieren un formato de nombre específico.")
+
+    pending = {}  # category_id -> staged changes
+
+    for cat in DOCUMENT_CATEGORIES:
+        cid = cat["id"]
+        doc = project["documents"].get(cid, {} if not cat.get("multiple") else [])
+        present = doc_has_content(doc)
+        req_pill = ("<span class='pill pill-ok'>OK</span>" if present
+                    else ("<span class='pill pill-no'>Falta</span>" if cat.get("naming_required")
+                          else "<span class='pill pill-opt'>Opcional</span>"))
+        naming = f" · formato: «{cat['naming_pattern'].format(project=pname)}»" if cat.get("naming_pattern") else ""
+        st.markdown(
+            f"<div class='doc-row'><div class='doc-title'>{cat['title']}{req_pill}</div>"
+            f"<div class='doc-hint'>{cat['hint']}{naming}</div></div>",
+            unsafe_allow_html=True,
         )
-        if uploaded:
-            st.markdown("### Archivos detectados")
-            for uf in uploaded:
-                ftype = detect_file_type(uf.name)
-                secs = FILE_TYPE_TO_SECTIONS.get(ftype, [])
-                color = "#00cc66" if ftype != "unknown" else "#ffaa00"
-                st.markdown(
-                    f"<div style='display:flex;align-items:center;gap:10px;padding:9px 13px;"
-                    f"background:#12122a;border:1px solid #1e1e3a;border-radius:8px;margin-bottom:7px'>"
-                    f"<span>&#x1F4C4;</span>"
-                    f"<div style='flex:1'><div style='font-size:12px;font-weight:600'>{uf.name}</div>"
-                    f"<div style='font-size:10px;color:#555'>Tipo: <span style='color:{color}'>{ftype}</span>"
-                    f" &middot; Secciones: {', '.join(secs[:3]) or 'desconocido'}</div></div>"
-                    f"<div style='font-size:11px;color:#555'>{round(uf.size/1024,1)} KB</div>"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
-            if st.button("Procesar y generar documentacion"):
-                prog = st.progress(0)
-                status_msg = st.empty()
-                file_records = []
-                total_chunks = 0
-                for idx, uf in enumerate(uploaded):
-                    status_msg.markdown(f"<div style='color:#00d4ff;font-size:12px'>Procesando: {uf.name}...</div>", unsafe_allow_html=True)
-                    fb = uf.read()
-                    ftype = detect_file_type(uf.name)
-                    text = extract_text(fb, uf.name)
-                    chunks = chunk_text(text)
-                    def ep(p, i=idx): prog.progress(min(0.5 * (i + p) / len(uploaded), 0.5))
-                    n = embed_chunks(product, uf.name, ftype, chunks, ep)
-                    total_chunks += n
-                    file_records.append({"name": uf.name, "type": ftype, "chunks": n})
-                status_msg.markdown(f"<div style='color:#00cc66;font-size:12px'>{total_chunks} chunks. Generando con Gemini...</div>", unsafe_allow_html=True)
-                prog.progress(0.5)
-                def gp(p, msg=""):
-                    prog.progress(0.5 + p * 0.5)
-                    if msg:
-                        status_msg.markdown(f"<div style='color:#00d4ff;font-size:12px'>{msg}</div>", unsafe_allow_html=True)
-                manual_data = generate_full_manual(product, gp)
-                stats = compute_stats(manual_data)
-                st.session_state.products[product]["files"] = file_records
-                st.session_state.products[product]["manual_data"] = manual_data
-                st.session_state.products[product]["stats"] = stats
-                st.session_state.products[product]["step"] = 1
-                st.session_state.step = 1
-                prog.progress(1.0)
-                status_msg.markdown(f"<div style='color:#00cc66;font-size:12px'>Completitud: {stats['completeness_pct']}%</div>", unsafe_allow_html=True)
-                time.sleep(1)
-                st.rerun()
 
-    # ---- Step 1: Review ----
-    elif step == 1:
-        manual_data = pdata.get("manual_data", {})
-        stats = pdata.get("stats", {})
-        st.markdown(f"## &#x1F4DD; Revisar borrador - {product}")
+        if cat.get("multiple"):
+            for i, item in enumerate(doc):
+                st.markdown(f"- **{item.get('label') or 'Documento'}** — "
+                            f"{item.get('link') or item.get('file_name') or '—'}")
+            with st.expander("➕ Agregar documentación adicional"):
+                label = st.text_input("Etiqueta", key=f"{cid}_label", placeholder="e.g. Certificación CE")
+                link = st.text_input("Link", key=f"{cid}_link", placeholder="https://...")
+                up = st.file_uploader("Archivo", key=f"{cid}_file",
+                                      type=["pdf", "xlsx", "xls", "jpg", "jpeg", "png", "txt", "csv", "docx"])
+                pending[cid] = {"label": label, "link": link, "file": up, "_mode": "append"}
+        else:
+            c1, c2 = st.columns([1, 1])
+            with c1:
+                link = st.text_input("Link", value=doc.get("link", ""), key=f"{cid}_link",
+                                     placeholder="https://drive.google.com/...")
+            with c2:
+                up = st.file_uploader("Archivo", key=f"{cid}_file",
+                                      type=["pdf", "xlsx", "xls", "jpg", "jpeg", "png", "txt", "csv", "docx"])
+            if cid == "funcionamiento":
+                descr = st.text_area("Descripción", value=doc.get("description", ""),
+                                    key=f"{cid}_desc", height=80)
+            else:
+                descr = doc.get("description", "")
+
+            # live naming validation
+            if up is not None:
+                res = validate_doc_name(cid, up.name, pname)
+                if not res["ok"]:
+                    st.warning(f"⚠ {res['alert']}")
+                elif res["expected"]:
+                    st.success(f"✓ Nombre correcto ({up.name})")
+            current = doc.get("file_name")
+            if current and up is None:
+                st.caption(f"📄 Archivo actual: {current}")
+            pending[cid] = {"link": link, "file": up, "description": descr, "_mode": "single"}
+
+    st.markdown("---")
+    if st.button("💾 Guardar documentos", key="save_docs"):
+        if not editor_ok():
+            st.error("Ingresa tu nombre y correo en la barra lateral para guardar.")
+            return
+        changes = []
+        for cid, staged in pending.items():
+            cat = next(c for c in DOCUMENT_CATEGORIES if c["id"] == cid)
+            if staged["_mode"] == "append":
+                if not (staged["label"] or staged["link"] or staged["file"]):
+                    continue
+                entry = {"label": staged["label"].strip(), "link": staged["link"].strip(),
+                         "file_name": "", "file_path": ""}
+                if staged["file"] is not None:
+                    entry["file_name"] = staged["file"].name
+                    entry["file_path"] = storage.save_uploaded_file(project["id"], cid, staged["file"].name, staged["file"].read())
+                project["documents"][cid].append(entry)
+                changes.append(cat["title"])
+            else:
+                doc = project["documents"][cid]
+                before = (doc.get("link", ""), doc.get("file_name", ""), doc.get("description", ""))
+                doc["link"] = staged["link"].strip()
+                doc["description"] = staged.get("description", "").strip()
+                if staged["file"] is not None:
+                    res = validate_doc_name(cid, staged["file"].name, pname)
+                    doc["file_name"] = staged["file"].name
+                    doc["file_path"] = storage.save_uploaded_file(project["id"], cid, staged["file"].name, staged["file"].read())
+                    doc["naming_ok"] = res["ok"]
+                after = (doc.get("link", ""), doc.get("file_name", ""), doc.get("description", ""))
+                if before != after:
+                    changes.append(cat["title"])
+        if changes:
+            summary = "Actualizó documentos: " + ", ".join(sorted(set(changes)))
+            storage.add_history(project, st.session_state.editor_name, st.session_state.editor_email, summary)
+            storage.save_project(project)
+            st.success(summary)
+            st.rerun()
+        else:
+            st.info("No hubo cambios para guardar.")
+
+
+def tab_ai(project):
+    from agent import storage
+    from templates.manual_template import MANUAL_SECTIONS
+
+    st.markdown("#### Extracción con IA")
+    st.caption("La IA lee los archivos subidos, extrae la información del manual y asocia el link de cada documento.")
+
+    # Which categories have an actual uploaded file to read
+    readable = []
+    for cid, doc in project["documents"].items():
+        items = doc if isinstance(doc, list) else [doc]
+        for it in items:
+            if it.get("file_path"):
+                readable.append((cid, it))
+    st.markdown(f"Archivos disponibles para análisis: **{len(readable)}**")
+    for cid, it in readable:
+        st.markdown(f"- 📄 {it['file_name']}  ·  _{cid}_")
+
+    if not readable:
+        st.info("Sube al menos un archivo en la pestaña Documentos para poder extraer información.")
+        return
+
+    if st.button("🤖 Procesar y extraer información", key="run_ai"):
+        from agent.ingestor import extract_text, chunk_text, detect_file_type
+        from agent.embedder import embed_chunks, reset_collection
+        from agent.generator import generate_full_manual, compute_stats
+        prog = st.progress(0.0)
+        status = st.empty()
+        reset_collection(project["id"])  # clean slate so re-runs don't keep stale chunks
+        total_chunks = 0
+        for idx, (cid, it) in enumerate(readable):
+            status.markdown(f"<div style='color:#00d4ff;font-size:12px'>Procesando: {it['file_name']}...</div>", unsafe_allow_html=True)
+            data = storage.read_uploaded_file(it["file_path"])
+            if not data:
+                continue
+            ftype = detect_file_type(it["file_name"])
+            text = extract_text(data, it["file_name"])
+            chunks = chunk_text(text)
+            n = embed_chunks(project["id"], it["file_name"], ftype, chunks)
+            total_chunks += n
+            prog.progress(min(0.5 * (idx + 1) / len(readable), 0.5))
+
+        status.markdown(f"<div style='color:#00cc66;font-size:12px'>{total_chunks} fragmentos. Generando con Gemini...</div>", unsafe_allow_html=True)
+
+        def gp(p, msg=""):
+            prog.progress(0.5 + p * 0.5)
+            if msg:
+                status.markdown(f"<div style='color:#00d4ff;font-size:12px'>{msg}</div>", unsafe_allow_html=True)
+
+        try:
+            manual = generate_full_manual(project["id"], gp, documents=project["documents"])
+            stats = compute_stats(manual)
+            project["manual_data"] = manual
+            project["stats"] = stats
+            storage.add_history(project, st.session_state.editor_name or "IA",
+                                st.session_state.editor_email or "ai@robot.com",
+                                f"Ejecutó extracción con IA ({stats['completeness_pct']}% completitud)")
+            storage.save_project(project)
+            prog.progress(1.0)
+            status.markdown(f"<div style='color:#00cc66;font-size:12px'>Completitud: {stats['completeness_pct']}%</div>", unsafe_allow_html=True)
+            st.rerun()
+        except Exception as e:
+            st.error(f"Error al generar: {e}")
+
+    # Show extracted data review
+    manual = project.get("manual_data", {})
+    stats = project.get("stats", {})
+    if manual:
         pct = stats.get("completeness_pct", 0)
         pc = "green" if pct >= 80 else ("yellow" if pct >= 50 else "red")
         st.markdown(
             f"<div class='stat-row'>"
-            f"<div class='stat-card'><div class='s-val {pc}'>{pct}%</div><div class='s-lbl'>Completitud global</div></div>"
-            f"<div class='stat-card'><div class='s-val red'>{stats.get('missing_count',0)}</div><div class='s-lbl'>Campos faltantes</div></div>"
+            f"<div class='stat-card'><div class='s-val {pc}'>{pct}%</div><div class='s-lbl'>Completitud</div></div>"
+            f"<div class='stat-card'><div class='s-val red'>{stats.get('missing_count',0)}</div><div class='s-lbl'>Faltantes</div></div>"
             f"<div class='stat-card'><div class='s-val yellow'>{stats.get('verify_count',0)}</div><div class='s-lbl'>Por verificar</div></div>"
-            f"<div class='stat-card'><div class='s-val blue'>{stats.get('filled_fields',0)}</div><div class='s-lbl'>Extraidos</div></div>"
+            f"<div class='stat-card'><div class='s-val blue'>{stats.get('filled_fields',0)}</div><div class='s-lbl'>Extraídos</div></div>"
             f"</div>",
-            unsafe_allow_html=True
+            unsafe_allow_html=True,
         )
-        sec_titles = [f"{s['icon']} {s['title']}" for s in MANUAL_SECTIONS]
-        si = st.selectbox("Seccion", range(len(sec_titles)), format_func=lambda i: sec_titles[i])
+        titles = [f"{s['icon']} {s['title']}" for s in MANUAL_SECTIONS]
+        si = st.selectbox("Sección", range(len(titles)), format_func=lambda i: titles[i], key="ai_sec")
         section = MANUAL_SECTIONS[si]
-        sec_d = manual_data.get(section["id"], {})
-        st.markdown(
-            f"<div style='font-size:10px;color:#555;text-transform:uppercase;letter-spacing:1px'>"
-            f"Seccion {si+1} de {len(MANUAL_SECTIONS)}</div>"
-            f"<h3 style='margin-bottom:14px'>{section['title']}</h3>",
-            unsafe_allow_html=True
-        )
+        sec_d = manual.get(section["id"], {})
         for sub in section.get("subsections", []):
             st.markdown(f"**{sub['title']}**")
             for field in sub["fields"]:
                 fd = sec_d.get(field["name"], {})
-                fstatus = fd.get("status", "missing")
                 value = fd.get("value", "")
-                c1, c2, c3 = st.columns([3, 5, 2])
+                link = fd.get("source_link", "")
+                src = fd.get("source", "")
+                c1, c2 = st.columns([3, 5])
                 with c1:
-                    req = "[R]" if field["required"] else "[O]"
-                    st.markdown(f"<div style='font-size:12px;padding:8px 0;color:#c0c0e0'>{req} <strong>{field['label']}</strong></div>", unsafe_allow_html=True)
+                    st.markdown(f"<div style='font-size:12px;padding:6px 0;color:#c0c0e0'>{field['label']}</div>", unsafe_allow_html=True)
                 with c2:
-                    nv = st.text_input("v", value=value, key=f"f_{section['id']}_{field['name']}", label_visibility="collapsed", placeholder="--")
+                    nv = st.text_input("v", value=value, key=f"ai_{section['id']}_{field['name']}",
+                                       label_visibility="collapsed", placeholder="—")
                     if nv != value:
-                        if section["id"] not in st.session_state.products[product]["manual_data"]:
-                            st.session_state.products[product]["manual_data"][section["id"]] = {}
-                        st.session_state.products[product]["manual_data"][section["id"]][field["name"]] = {"value": nv, "status": "confirmed", "source": "manual", "suggestion": ""}
-                with c3:
-                    sc = {"confirmed": "background:#0a2a1a;color:#00cc66", "low_confidence": "background:#2a1a0a;color:#ffaa00"}.get(fstatus, "background:#2a0a0a;color:#ff4444")
-                    sl = {"confirmed": "OK", "low_confidence": "Verify"}.get(fstatus, "Missing")
-                    st.markdown(f"<div style='{sc};padding:3px 8px;border-radius:6px;font-size:11px;display:inline-block'>{sl}</div>", unsafe_allow_html=True)
-        _, bc, _ = st.columns([2, 2, 2])
-        with bc:
-            if st.button("Ver vacios ->"):
-                st.session_state.step = 2
-                st.session_state.products[product]["step"] = 2
-                st.rerun()
-
-    # ---- Step 2: Gaps ----
-    elif step == 2:
-        stats = pdata.get("stats", {})
-        st.markdown(f"## &#x1F50D; Completar vacios - {product}")
-        missing = stats.get("missing_critical", [])
-        low_conf = stats.get("low_confidence", [])
-        if missing:
-            st.markdown(f"### Campos faltantes criticos ({len(missing)})")
-            for g in missing:
-                st.markdown(
-                    f"<div class='gap-item'>"
-                    f"<div style='flex:1'><div style='font-size:13px;font-weight:600;color:#e0e0f0'>{g['field']}</div>"
-                    f"<div style='font-size:11px;color:#666'>{g['section']} &middot; {g.get('suggestion','Consultar equipo de diseno')}</div></div>"
-                    f"<div style='background:#2a0a0a;color:#ff4444;padding:3px 9px;border-radius:9px;font-size:10px;font-weight:700;flex-shrink:0'>FALTA</div>"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
-        else:
-            st.success("No hay campos criticos faltantes")
-        if low_conf:
-            st.markdown(f"### Por verificar ({len(low_conf)})")
-            for item in low_conf:
-                st.markdown(
-                    f"<div class='gap-item warn'>"
-                    f"<div style='flex:1'><div style='font-size:13px;font-weight:600;color:#e0e0f0'>{item['field']}</div>"
-                    f"<div style='font-size:11px;color:#666'>Encontrado: &quot;{item['value']}&quot; &middot; fuente: {item.get('source','desconocida')}</div></div>"
-                    f"<div style='background:#2a1a0a;color:#ffaa00;padding:3px 9px;border-radius:9px;font-size:10px;font-weight:700;flex-shrink:0'>VERIFICAR</div>"
-                    f"</div>",
-                    unsafe_allow_html=True
-                )
-        ca, cb = st.columns(2)
-        with ca:
-            if st.button("<- Revisar borrador"):
-                st.session_state.step = 1
-                st.rerun()
-        with cb:
-            if st.button("Exportar PDF ->"):
-                st.session_state.step = 3
-                st.session_state.products[product]["step"] = 3
-                st.rerun()
-
-    # ---- Step 3: Export ----
-    elif step == 3:
-        manual_data = pdata.get("manual_data", {})
-        stats = pdata.get("stats", {})
-        st.markdown(f"## &#x1F4E4; Exportar - {product}")
-        pct = stats.get("completeness_pct", 0)
-        color = "#00cc66" if pct >= 80 else ("#ffaa00" if pct >= 50 else "#ff4444")
-        st.markdown(
-            f"<div class='card' style='text-align:center'>"
-            f"<div style='font-size:38px;font-weight:700;color:{color}'>{pct}%</div>"
-            f"<div style='color:#666;font-size:12px;margin-top:4px'>Completitud del documento</div>"
-            f"<div style='margin-top:10px;font-size:12px;color:#888'>"
-            f"{stats.get('filled_fields',0)} campos &middot; {stats.get('missing_count',0)} faltantes &middot; {stats.get('verify_count',0)} por verificar"
-            f"</div></div>",
-            unsafe_allow_html=True
-        )
-        cover_meta = {"model_version": "v1.0", "robot_type": pdata.get("robot_type", "Delivery"), "doc_version": "v0.1", "doc_status": "Draft"}
-        if st.button("Generar y descargar PDF"):
-            with st.spinner("Generando PDF..."):
-                try:
-                    pdf = render_pdf(product, manual_data, stats, cover_meta)
-                    st.download_button("Descargar Manual PDF", data=pdf, file_name=f"{product.replace(' ','_')}_manual.pdf", mime="application/pdf")
-                    st.success("PDF generado exitosamente")
-                except Exception as e:
-                    st.error(f"Error: {e}")
-        if st.button("<- Volver a vacios"):
-            st.session_state.step = 2
+                        manual.setdefault(section["id"], {}).setdefault(field["name"], {})
+                        manual[section["id"]][field["name"]]["value"] = nv
+                        manual[section["id"]][field["name"]]["status"] = "confirmed"
+                    if src:
+                        srctxt = f"🔗 {src}" + (f" — {link}" if link else "")
+                        st.caption(srctxt)
+        if st.button("💾 Guardar cambios de revisión", key="save_review"):
+            from agent.generator import compute_stats as _cs
+            project["manual_data"] = manual
+            project["stats"] = _cs(manual)
+            storage.save_project(project)
+            st.success("Revisión guardada.")
             st.rerun()
 
 
-def main():
-    if not check_auth():
+def tab_verify_export(project):
+    from agent import storage
+    from templates.manual_template import DOCUMENT_CATEGORIES
+    from pdf_export.exporter import render_pdf
+    st.markdown("#### Verificar y exportar")
+
+    comp = project_completeness(project)
+    st.markdown(
+        f"<div class='stat-row'>"
+        f"<div class='stat-card'><div class='s-val blue'>{comp['pct']}%</div><div class='s-lbl'>Documentación</div></div>"
+        f"<div class='stat-card'><div class='s-val green'>{comp['present']}/{comp['total']}</div><div class='s-lbl'>Categorías</div></div>"
+        f"<div class='stat-card'><div class='s-val red'>{len(comp['missing_required'])}</div><div class='s-lbl'>Críticas faltantes</div></div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("##### Estado de la documentación")
+    for cat in DOCUMENT_CATEGORIES:
+        doc = project["documents"].get(cat["id"], {})
+        present = doc_has_content(doc)
+        if present:
+            icon, color = "✓", "#00cc66"
+        elif cat.get("naming_required"):
+            icon, color = "✗", "#ff4444"
+        else:
+            icon, color = "○", "#888"
+        st.markdown(
+            f"<div style='display:flex;justify-content:space-between;padding:6px 12px;background:#0d0d20;"
+            f"border-radius:6px;margin-bottom:5px'>"
+            f"<span style='color:#c0c0e0;font-size:13px'>{cat['title']}</span>"
+            f"<span style='color:{color};font-weight:700'>{icon}</span></div>",
+            unsafe_allow_html=True,
+        )
+
+    if comp["missing_required"]:
+        names = ", ".join(c["title"] for c in comp["missing_required"])
+        st.warning(f"Falta documentación crítica: {names}")
+
+    st.markdown("---")
+    verified = st.checkbox("He verificado que la información es correcta", key="verify_chk")
+    if st.button("📤 Generar PDF", key="gen_pdf", disabled=not verified):
+        try:
+            img_bytes = storage.read_uploaded_file(project["product_image"]) if project.get("product_image") else None
+            pdf = render_pdf(project, img_bytes)
+            fname = project["metadata"]["product_name"].replace(" ", "_") or "proyecto"
+            st.download_button("⬇ Descargar PDF", data=pdf, file_name=f"{fname}_documentacion.pdf",
+                               mime="application/pdf")
+            storage.add_history(project, st.session_state.editor_name or "—",
+                                st.session_state.editor_email or "—", "Generó el PDF final")
+            storage.save_project(project)
+            st.success("PDF generado.")
+        except Exception as e:
+            st.error(f"Error al generar el PDF: {e}")
+
+
+def tab_history(project):
+    st.markdown("#### Historial de modificaciones")
+    history = project.get("history", [])
+    if not history:
+        st.info("Sin modificaciones registradas todavía.")
         return
+    for h in reversed(history):
+        when = h.get("date", "").replace("T", " ")
+        st.markdown(
+            f"<div class='hist-item'>"
+            f"<div style='font-size:13px;color:#e0e0f0;font-weight:600'>{h.get('summary','')}</div>"
+            f"<div style='font-size:11px;color:#777;margin-top:3px'>"
+            f"{h.get('name','?')} · {h.get('email','')} · {when}</div>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def page_project():
+    from agent import storage
+    st.markdown(CSS, unsafe_allow_html=True)
+    pid = st.session_state.current_project_id
+    project = storage.get_project(pid)
+    if not project:
+        st.session_state.page = "portfolio"
+        st.rerun()
+        return
+
+    meta = project["metadata"]
+    topbar(f"Proyecto: {meta['product_name']}")
+    if st.button("← Portafolio"):
+        st.session_state.page = "portfolio"
+        st.rerun()
+
+    t1, t2, t3, t4, t5 = st.tabs(
+        ["📋 Información", "📎 Documentos", "🤖 Extracción IA", "✅ Verificar y exportar", "🕓 Historial"]
+    )
+    with t1:
+        tab_info(project)
+    with t2:
+        tab_documents(project)
+    with t3:
+        tab_ai(project)
+    with t4:
+        tab_verify_export(project)
+    with t5:
+        tab_history(project)
+
+
+def main():
+    uploader_sidebar()
     p = st.session_state.page
     if p == "portfolio":
         page_portfolio()
     elif p == "new_project":
         page_new_project()
     elif p == "project":
-        if st.session_state.current_product:
+        if st.session_state.current_project_id:
             page_project()
         else:
             st.session_state.page = "portfolio"
