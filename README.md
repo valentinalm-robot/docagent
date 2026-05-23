@@ -4,11 +4,11 @@ Agente de documentación técnica para operaciones y mantenimiento.
 
 ## Stack (100% gratuito)
 - **UI**: Streamlit  
-- **LLM**: Gemini 1.5 Flash (Google Cloud)  
+- **LLM**: Gemini (`gemini-flash-lite-latest`, Google AI)  
 - **Embeddings**: sentence-transformers `all-MiniLM-L6-v2` (local)  
 - **Vector DB**: ChromaDB (local)  
-- **Auth**: Firebase (Google OAuth, restringido a @robot.com)  
-- **PDF**: WeasyPrint + Jinja2  
+- **Auth**: Firebase (email + contraseña)  
+- **PDF**: xhtml2pdf + Jinja2  
 
 ---
 
@@ -16,7 +16,9 @@ Agente de documentación técnica para operaciones y mantenimiento.
 
 ```bash
 git clone <repo> && cd docagent
-python -m venv venv && source venv/bin/activate
+python -m venv venv
+venv\Scripts\activate          # Windows
+# source venv/bin/activate     # macOS / Linux
 pip install -r requirements.txt
 cp .env.example .env   # Llena los valores
 streamlit run app.py
@@ -57,13 +59,16 @@ Para desarrollo sin login: `SKIP_AUTH=true` en `.env`
 
 ```
 docagent/
-├── app.py                     # Streamlit UI
+├── app.py                     # Streamlit UI + login
 ├── agent/
-│   ├── ingestor.py            # Extrae texto de PDF/xlsx/img
+│   ├── ingestor.py            # Extrae texto de PDF/xlsx/img (con OCR Gemini)
 │   ├── embedder.py            # sentence-transformers + ChromaDB
-│   └── generator.py           # Gemini → genera manual
-├── pdf_export/exporter.py     # HTML → PDF
+│   ├── generator.py           # Gemini → genera manual
+│   └── storage.py             # Proyectos, archivos subidos, historial
+├── pdf_export/exporter.py     # HTML → PDF (xhtml2pdf)
 ├── templates/manual_template.py  # 8 secciones del manual
+├── assets/                    # Fuentes Yellix + logo
+├── static/auth.html           # Popup de OAuth (no usado aún)
 ├── .streamlit/
 │   ├── config.toml            # Tema oscuro
 │   └── secrets.toml           # Credenciales (NO subir a git)
